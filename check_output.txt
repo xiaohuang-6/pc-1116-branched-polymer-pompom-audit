@@ -1,15 +1,15 @@
 PC-001116 VERIFICATION REPORT
 SHA256:
-  archive_audit.json.gz: db83baa047ddf4ac0b852e0ed0027da0bc6f7788ac0a3e2c791deafaa5717a85
-  archive_summary.json: 684813cc2a724b721888fcff12def5042dc220d68df802c075820f334ae38e91
+  archive_audit.json.gz: fcd73433f124ebce83bcb6ce14a2e3c7c9b0476db62441392029312412479211
+  archive_summary.json: 07a15259f6487c3dbde96aa6815484dc8559ab8cc0f13c6fdfe25d98eca0ac5d
   orig_archive_ends.json.gz: 4d199a3b5c757f17066470a3fd03b95185d3b610d8354a922a636279c194f787
   original/results_0.json.gz: 79267dffd0634a9c74b1cbe030f8d4552ea32ab816c6e0808613953a000aec84
   original/results_1.json.gz: ec970d3187b60b6042d5c345b9295c2a8837dc412dd2dd94f588f454217eff44
   original/results_2.json.gz: 599c36370b5077c3334567c357e8d5dbf3826881f6d782d3b25f6771834cf2d1
   original/results_3.json.gz: 4b69889043d12da8cad87fb42a840612bcec6da9c32835d56d3368d301523524
   original/solve.cpp: 36eb8dcf4cf598f24c8f5defed036150d2ce524ed77fac2f024b1d25c5f6954f
-  solve_fixed.cpp.gz: 97b37a322e8b77d0f8f8f0630094ca1910b1eb5829e0846541eb025b5de429de
-  suite_results.json: 3da7478e4d4d079b241dcab5c0d8c8e9deb5f3b00089d3e96e9a2d407fae7d4a
+  solve_fixed.cpp.gz: 2901bf2f281ba426f2f966e09ce7844e15e83f2b58905bdde9b4348758f4dcab
+  suite_results.json: 2ec658d981cf92a37fd46fa99df583446fe37a9c9033bb3e88e26de63e198f7f
 METRICS:
   ml98_analytic_max_abs_S_err: 1.223e-12
   euler_sh1_r198_max_yy_rel_err: 0.149511
@@ -26,6 +26,11 @@ METRICS:
   archive_worst_shear_ss_rel_err: 105.953393
   archive_worst_ext_ss_rel_err: 0.159232
   rk45_vs_exact_direct_hard_max_rel_err: 1.854e-05
+  rk45_vs_exact_ml98_shear_ext_max_rel_err: 5.738e-09 / 7.661e-08
+  rk45_vs_exact_dpompom_shear_ext_max_rel_err: 5.781e-09 / 5.135e-09
+  ml98_sh1_r84_shear_sig_ss_vs_exact: 4.457800e-06 / 4.457800e-06
+  flow_curves_ml98_dpompom_max_rel_err: 4.776e-10
+  vs_direct_hard_shear_median_pct_ml98_dpompom: 92.24% / 92.24%
   raw_archive_6dig_ext_1mxxmy_lt0_points: 133 (min -2.431490e-07)
   raw_archive_6dig_ext_trace_gt_1e6_points: 7587
 VERDICT: PASS (11/11 check groups)

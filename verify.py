@@ -61,6 +61,45 @@ def exact_direct_ss(q, rate, arm, back, ext):
     return 3.0 * lam * lam * (sxx - syy), lam
 
 
+def exact_ml98_dpompom_ss(model, q, rate, arm, back, ext):
+    """Independent closed-form steady state for ML98 and D-Pom-Pom."""
+    wi = rate * back
+    if ext == 0:
+        tr = 3.0 + 2.0 * wi * wi
+        sxy = wi / tr
+        sdiff = None
+        c = rate * sxy
+    else:
+        if wi >= 0.5:
+            sxx, syy, c = 1.0, 0.0, rate
+        else:
+            axx = 1.0 / (1.0 - 2.0 * wi)
+            ayy = 1.0 / (1.0 + wi)
+            tr = axx + 2.0 * ayy
+            sxx, syy = axx / tr, ayy / tr
+            c = rate * (1.5 * sxx - 0.5)
+        sdiff = sxx - syy
+    if model == "ml98":
+        lam = 1.0 / (1.0 - arm * c) if arm * c < 1.0 else q
+        lam = min(max(lam, 1.0), q)
+    else:
+        nu = 2.0 / q
+        def fn(L):
+            return ((L - 1.0) / arm) * math.exp(min(40.0, nu * (L - 1.0))) - L * c
+        lo, hi = 1.0, 2.0
+        while fn(hi) < 0.0 and hi < 1e6:
+            hi *= 2.0
+        for _ in range(140):
+            m = 0.5 * (lo + hi)
+            if fn(m) < 0.0:
+                lo = m
+            else:
+                hi = m
+        lam = 0.5 * (lo + hi)
+    sig = 3.0 * lam * lam * (sxy if ext == 0 else sdiff)
+    return sig, lam
+
+
 def indep_cap_jump(model, wi_b=30.0, wi_s=3.0, q=4.0):
     """Independent Python RK4 cap-crossing locator for direct_hard / ml98."""
     def rhs(y):
@@ -123,6 +162,7 @@ def verify_all(suite, audit, orig, summary, cpp_text, orig_cpp, raw_shards, mani
     check("xx - 0.5 * (yy + zz)" in cpp_text, "missing explicit K:S contraction")
     check("unbounded_stretch_WiR>=1" in cpp_text, "missing Rolie-Poly unbounded stretch guard")
     check("exact_cap_slope_jump" in cpp_text, "missing exact cap slope jump helper")
+    check("exact_ml98_dpompom_ss" in cpp_text, "missing exact ML98/DPomPom steady-state helper")
     check("setprecision(15)" in cpp_text, "missing 15-digit JSON output")
 
     check("string tube(int idx)" in orig_cpp, "original solve.cpp missing tube()")
@@ -259,13 +299,21 @@ def verify_all(suite, audit, orig, summary, cpp_text, orig_cpp, raw_shards, mani
           "multimode XPP missing extensional strain-hardening hump")
     check(curve[0]["eta_sh"] / curve[-1]["eta_sh"] > 500.0, "multimode XPP insufficient shear thinning")
 
-    # 10. Full 1024-case archive audit & independent exact SS re-derivation
+    # 10. Full 1024-case archive audit & independent exact SS re-derivation (direct_hard, ml98, dpompom)
     cases = audit["cases"]
     reps = orig["replicas"]
     check(len(cases) == 1024 and len(reps) == 1024, "archive case count != 1024")
     rep_map = {(r["sh"], r["idx"]): r for r in reps}
     n_sh1 = n_sh10 = n_sh100 = n_ex1 = n_neg_zz_6dig = n_tr_6dig = 0
     max_exact_err = 0.0
+    max_ml98_sh_err = 0.0
+    max_ml98_ex_err = 0.0
+    max_dp_sh_err = 0.0
+    max_dp_ex_err = 0.0
+    sh1_r84_ml98_sig = None
+    sh1_r84_ml98_ex = None
+    ml98_dh_sh_diffs = []
+    dp_dh_sh_diffs = []
     worst_sh_err = 0.0
     worst_ex_err = 0.0
     for c in cases:
@@ -280,11 +328,28 @@ def verify_all(suite, audit, orig, summary, cpp_text, orig_cpp, raw_shards, mani
                 check(b["ok12"] and b["okss"], f"{mod} failed at sh={c['sh']} idx={c['idx']} ext={ext}")
                 check(b["max_tr_err"] < 1e-13, f"{mod} trace error >1e-13: {b['max_tr_err']}")
                 check(b["min_eig_S"] >= -1e-12, f"{mod} negative eigenvalue: {b['min_eig_S']}")
-                check(b["resid_ss"] < 2e-4, f"{mod} SS residual too large: {b['resid_ss']}")
+                check(b["resid_ss"] < 1e-5, f"{mod} SS residual too large: {b['resid_ss']}")
         for ext in (0, 1):
             ex_sig, _ = exact_direct_ss(float(c["arms"]), c["rate"], c["arm"], c["back"], ext)
             dh = c["models"]["direct_hard"][ext]
             max_exact_err = max(max_exact_err, abs(dh["sig_ss"] - ex_sig) / ex_sig)
+            ex_ml, _ = exact_ml98_dpompom_ss("ml98", float(c["arms"]), c["rate"], c["arm"], c["back"], ext)
+            ex_dp, _ = exact_ml98_dpompom_ss("dpompom", float(c["arms"]), c["rate"], c["arm"], c["back"], ext)
+            ml_b = c["models"]["ml98"][ext]
+            dp_b = c["models"]["dpompom"][ext]
+            e_ml = abs(ml_b["sig_ss"] - ex_ml) / ex_ml
+            e_dp = abs(dp_b["sig_ss"] - ex_dp) / ex_dp
+            if ext == 0:
+                max_ml98_sh_err = max(max_ml98_sh_err, e_ml)
+                max_dp_sh_err = max(max_dp_sh_err, e_dp)
+                ml98_dh_sh_diffs.append(abs(ml_b["sig_ss"] - dh["sig_ss"]) / dh["sig_ss"])
+                dp_dh_sh_diffs.append(abs(dp_b["sig_ss"] - dh["sig_ss"]) / dh["sig_ss"])
+                if c["sh"] == 1 and c["idx"] == 84:
+                    sh1_r84_ml98_sig = ml_b["sig_ss"]
+                    sh1_r84_ml98_ex = ex_ml
+            else:
+                max_ml98_ex_err = max(max_ml98_ex_err, e_ml)
+                max_dp_ex_err = max(max_dp_ex_err, e_dp)
             arch_sig = r["sh_end"][1] if ext == 0 else r["ex_end"][1]
             e = abs(arch_sig - ex_sig) / ex_sig
             if ext == 0:
@@ -301,6 +366,39 @@ def verify_all(suite, audit, orig, summary, cpp_text, orig_cpp, raw_shards, mani
                 worst_ex_err = max(worst_ex_err, e)
 
     check(max_exact_err < 1e-4, f"direct_hard RK45 vs exact SS error: {max_exact_err}")
+    check(max_ml98_sh_err < 1e-5, f"ml98 RK45 shear vs closed form error: {max_ml98_sh_err}")
+    check(max_ml98_ex_err < 1e-5, f"ml98 RK45 ext vs closed form error: {max_ml98_ex_err}")
+    check(max_dp_sh_err < 1e-5, f"dpompom RK45 shear vs closed form error: {max_dp_sh_err}")
+    check(max_dp_ex_err < 1e-5, f"dpompom RK45 ext vs closed form error: {max_dp_ex_err}")
+    check(sh1_r84_ml98_sig is not None and abs(sh1_r84_ml98_sig - sh1_r84_ml98_ex) / sh1_r84_ml98_ex < 1e-6,
+          f"sh1 r84 ml98 shear mismatch: {sh1_r84_ml98_sig} vs {sh1_r84_ml98_ex}")
+    ml98_dh_sh_diffs.sort()
+    dp_dh_sh_diffs.sort()
+    ml98_sh_med = 0.5 * (ml98_dh_sh_diffs[511] + ml98_dh_sh_diffs[512])
+    dp_sh_med = 0.5 * (dp_dh_sh_diffs[511] + dp_dh_sh_diffs[512])
+    check(abs(ml98_sh_med - 0.922422) < 0.002, f"ml98 vs direct_hard shear median mismatch: {ml98_sh_med}")
+    check(abs(dp_sh_med - 0.922422) < 0.002, f"dpompom vs direct_hard shear median mismatch: {dp_sh_med}")
+
+    # Verify ML98 and D-Pom-Pom flow_curves (shear & ext) against closed form, plus crosscheck table
+    max_fc_ml_dp_err = 0.0
+    for mod in ("ml98", "dpompom"):
+        fc_rows = suite["flow_curves"][mod]
+        check(len(fc_rows) == 13, f"expected 13 {mod} flow_curve points, got {len(fc_rows)}")
+        for row in fc_rows:
+            wi = row["Wi_b"]
+            ex_sh, _ = exact_ml98_dpompom_ss(mod, 4.0, wi, 0.1, 1.0, 0)
+            ex_ex, _ = exact_ml98_dpompom_ss(mod, 4.0, wi, 0.1, 1.0, 1)
+            err_sh = abs(row["sig_sh"] - ex_sh) / ex_sh
+            err_ex = abs(row["sig_ex"] - ex_ex) / ex_ex
+            max_fc_ml_dp_err = max(max_fc_ml_dp_err, err_sh, err_ex)
+            check(err_sh < 1e-5, f"{mod} flow_curve shear error at Wi={wi}: {err_sh}")
+            check(err_ex < 1e-5, f"{mod} flow_curve ext error at Wi={wi}: {err_ex}")
+    sc_rows = suite["ml98_dpompom_shear_ss_crosscheck"]
+    check(len(sc_rows) == 16, f"expected 16 ml98_dpompom_shear_ss_crosscheck entries, got {len(sc_rows)}")
+    for row in sc_rows:
+        check(row["ok"] and row["rel_err"] < 1e-8,
+              f"crosscheck failed for {row['case']} {row['model']}: ok={row['ok']} rel={row['rel_err']}")
+
     check(n_neg_zz_6dig == 133, f"expected 133 archive 6-digit neg_zz points, got {n_neg_zz_6dig}")
     check(n_tr_6dig == 7587, f"expected 7587 archive 6-digit trace points, got {n_tr_6dig}")
     check(n_sh1 == 555 and n_sh10 == 465 and n_sh100 == 272,
@@ -380,6 +478,15 @@ def verify_all(suite, audit, orig, summary, cpp_text, orig_cpp, raw_shards, mani
         "worst_sh_ss_rel_err": worst_sh_err,
         "worst_ex_ss_rel_err": worst_ex_err,
         "max_exact_dh_err": max_exact_err,
+        "max_ml98_sh_err": max_ml98_sh_err,
+        "max_ml98_ex_err": max_ml98_ex_err,
+        "max_dp_sh_err": max_dp_sh_err,
+        "max_dp_ex_err": max_dp_ex_err,
+        "sh1_r84_ml98_sig": sh1_r84_ml98_sig,
+        "sh1_r84_ml98_ex": sh1_r84_ml98_ex,
+        "max_fc_ml_dp_err": max_fc_ml_dp_err,
+        "ml98_sh_med_pct": 100.0 * ml98_sh_med,
+        "dp_sh_med_pct": 100.0 * dp_sh_med,
         "neg_zz_6dig": raw_neg_zz,
         "raw_min_zz": raw_min_zz,
         "ext_tr_6dig": raw_ext_tr,
@@ -447,6 +554,16 @@ def run_tamper_tests(suite, audit, orig, summary, cpp_text, orig_cpp, raw_shards
         mf["files"][0]["sha256"] = "0" * 64
         return s, a, o, sm, c, oc, rs, mf
 
+    def t11(s, a, o, sm, c, oc, rs, mf):
+        # Reproduce the exact Revision-1 unconverged shard 1 rep 84 ML98 shear value.
+        a["cases"][256 + 84]["models"]["ml98"][0]["sig_ss"] = 1.87115868282418e-4
+        return s, a, o, sm, c, oc, rs, mf
+
+    def t12(s, a, o, sm, c, oc, rs, mf):
+        # Reproduce the exact Revision-1 unconverged Wi_b=30 ML98 flow-curve shear overshoot (+9.06%).
+        s["flow_curves"]["ml98"][10]["sig_sh"] *= 1.090554
+        return s, a, o, sm, c, oc, rs, mf
+
     mutate("tamper_ml98_analytic_error", t1)
     mutate("tamper_euler_convergence_slope", t2)
     mutate("tamper_xpp_n2_over_n1_sign", t3)
@@ -457,6 +574,8 @@ def run_tamper_tests(suite, audit, orig, summary, cpp_text, orig_cpp, raw_shards
     mutate("tamper_raw_shard_neg_zz_point", t8)
     mutate("tamper_cpp_integrator_symbol", t9)
     mutate("tamper_manifest_sha256", t10)
+    mutate("tamper_ml98_shear_unconverged", t11)
+    mutate("tamper_ml98_flow_curve_shear", t12)
 
     all_caught = True
     for name, caught, msg in tests:
@@ -505,6 +624,11 @@ def main():
     print(f"  archive_worst_shear_ss_rel_err: {metrics['worst_sh_ss_rel_err']:.6f}")
     print(f"  archive_worst_ext_ss_rel_err: {metrics['worst_ex_ss_rel_err']:.6f}")
     print(f"  rk45_vs_exact_direct_hard_max_rel_err: {metrics['max_exact_dh_err']:.3e}")
+    print(f"  rk45_vs_exact_ml98_shear_ext_max_rel_err: {metrics['max_ml98_sh_err']:.3e} / {metrics['max_ml98_ex_err']:.3e}")
+    print(f"  rk45_vs_exact_dpompom_shear_ext_max_rel_err: {metrics['max_dp_sh_err']:.3e} / {metrics['max_dp_ex_err']:.3e}")
+    print(f"  ml98_sh1_r84_shear_sig_ss_vs_exact: {metrics['sh1_r84_ml98_sig']:.6e} / {metrics['sh1_r84_ml98_ex']:.6e}")
+    print(f"  flow_curves_ml98_dpompom_max_rel_err: {metrics['max_fc_ml_dp_err']:.3e}")
+    print(f"  vs_direct_hard_shear_median_pct_ml98_dpompom: {metrics['ml98_sh_med_pct']:.2f}% / {metrics['dp_sh_med_pct']:.2f}%")
     print(f"  raw_archive_6dig_ext_1mxxmy_lt0_points: {metrics['neg_zz_6dig']} (min {metrics['raw_min_zz']:.6e})")
     print(f"  raw_archive_6dig_ext_trace_gt_1e6_points: {metrics['ext_tr_6dig']}")
     if errs:

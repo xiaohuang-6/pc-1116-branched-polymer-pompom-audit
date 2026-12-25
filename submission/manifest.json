@@ -1,17 +1,17 @@
 {
   "problem": "PC-001116",
-  "revision": "revision-1",
+  "revision": "revision-2",
   "files": [
     {
       "path": "archive_audit.json.gz",
-      "bytes": 822750,
-      "sha256": "db83baa047ddf4ac0b852e0ed0027da0bc6f7788ac0a3e2c791deafaa5717a85",
+      "bytes": 852386,
+      "sha256": "fcd73433f124ebce83bcb6ce14a2e3c7c9b0476db62441392029312412479211",
       "description": "Full 1,024-case x 2-branch x 4-model Dormand-Prince RK45 audit table."
     },
     {
       "path": "archive_summary.json",
-      "bytes": 2905,
-      "sha256": "684813cc2a724b721888fcff12def5042dc220d68df802c075820f334ae38e91",
+      "bytes": 2909,
+      "sha256": "07a15259f6487c3dbde96aa6815484dc8559ab8cc0f13c6fdfe25d98eca0ac5d",
       "description": "Per-shard and per-model summary statistics (using exact cap slope jumps, not grid-dependent FD kink ratios)."
     },
     {
@@ -52,15 +52,15 @@
     },
     {
       "path": "solve_fixed.cpp.gz",
-      "bytes": 13946,
-      "sha256": "97b37a322e8b77d0f8f8f0630094ca1910b1eb5829e0846541eb025b5de429de",
-      "description": "Repaired C++17 DOPRI5 Pom-Pom / ML98 / D-Pom-Pom / XPP / Rolie-Poly solver with exact cap slope-jump diagnostic."
+      "bytes": 15398,
+      "sha256": "2901bf2f281ba426f2f966e09ce7844e15e83f2b58905bdde9b4348758f4dcab",
+      "description": "Repaired C++17 DOPRI5 Pom-Pom / ML98 / D-Pom-Pom / XPP / Rolie-Poly solver with tau_b shear horizon, near-critical Wi_b=0.5 extension horizon, exact ML98/DPomPom steady-state cross-check, and exact cap slope-jump diagnostic."
     },
     {
       "path": "suite_results.json",
-      "bytes": 38216,
-      "sha256": "3da7478e4d4d079b241dcab5c0d8c8e9deb5f3b00089d3e96e9a2d407fae7d4a",
-      "description": "Analytic transient, Euler convergence, linear limits, trace test, flow curves, exact cap slope jump, FD refinement, dilution ablation, and 6-mode XPP outputs."
+      "bytes": 41471,
+      "sha256": "2ec658d981cf92a37fd46fa99df583446fe37a9c9033bb3e88e26de63e198f7f",
+      "description": "Analytic transient, Euler convergence, linear limits, trace test, flow curves, exact cap slope jump, FD refinement, dilution ablation, 6-mode XPP outputs, and ML98/DPomPom shear steady-state cross-check."
     }
   ]
 }
