@@ -18,13 +18,21 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 SUB = os.path.join(ROOT, "submission")
 
 
-def load_json(name):
-    p = os.path.join(SUB, name)
-    if name.endswith(".gz"):
+def load_json(rel):
+    p = os.path.join(SUB, rel)
+    if rel.endswith(".gz"):
         with gzip.open(p, "rt", encoding="utf-8") as f:
             return json.load(f)
     with open(p, "r", encoding="utf-8") as f:
         return json.load(f)
+
+
+def file_sha256(rel):
+    h = hashlib.sha256()
+    with open(os.path.join(SUB, rel), "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def exact_direct_ss(q, rate, arm, back, ext):
@@ -53,19 +61,77 @@ def exact_direct_ss(q, rate, arm, back, ext):
     return 3.0 * lam * lam * (sxx - syy), lam
 
 
-def verify_all(suite, audit, orig, summary, cpp_text):
+def indep_cap_jump(model, wi_b=30.0, wi_s=3.0, q=4.0):
+    """Independent Python RK4 cap-crossing locator for direct_hard / ml98."""
+    def rhs(y):
+        if model == "direct_hard":
+            xx, yy, lam = y
+            c = 1.5 * xx - 0.5
+            return (
+                2.0 * xx - 2.0 * c * xx + (1.0 / 3.0 - xx) / wi_b,
+                -yy - 2.0 * c * yy + (1.0 / 3.0 - yy) / wi_b,
+                lam * c - (lam - 1.0) / wi_s,
+            )
+        xx, yy, lam, r = y
+        c = 1.5 * xx - 0.5
+        rel = r / wi_b
+        return (
+            2.0 * xx - 2.0 * c * xx + (1.0 / 3.0 - xx) * rel,
+            -yy - 2.0 * c * yy + (1.0 / 3.0 - yy) * rel,
+            lam * c - (lam - 1.0) / wi_s,
+            -r * (2.0 * c - (1.0 - r) / wi_b),
+        )
+
+    def rk4(y, h):
+        k1 = rhs(y)
+        k2 = rhs([y[i] + 0.5 * h * k1[i] for i in range(len(y))])
+        k3 = rhs([y[i] + 0.5 * h * k2[i] for i in range(len(y))])
+        k4 = rhs([y[i] + h * k3[i] for i in range(len(y))])
+        return [y[i] + (h / 6.0) * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]) for i in range(len(y))]
+
+    y = [1.0 / 3.0, 1.0 / 3.0, 1.0] if model == "direct_hard" else [1.0 / 3.0, 1.0 / 3.0, 1.0, 1.0]
+    eps = 0.0
+    h = 2e-3
+    while eps < 6.0:
+        yn = rk4(y, h)
+        if yn[2] >= q:
+            if h > 1e-11:
+                h *= 0.25
+                continue
+            xx, yy = y[0], y[1]
+            c = 1.5 * xx - 0.5
+            dlam = q * c - (q - 1.0) / wi_s
+            sdiff = xx - yy
+            sig_cap = 3.0 * q * q * sdiff
+            jump = -6.0 * q * sdiff * dlam
+            return eps, dlam, sig_cap, jump
+        y = yn
+        eps += h
+    raise RuntimeError(f"cap not reached for {model}")
+
+
+def verify_all(suite, audit, orig, summary, cpp_text, orig_cpp, raw_shards, manifest):
     errors = []
 
     def check(cond, msg):
         if not cond:
             errors.append(msg)
 
-    # 1. Source sanity checks on solve_fixed.cpp
+    # 1. Source sanity checks on solve_fixed.cpp & verbatim original solve.cpp
     check("integrate_dopri5_6" in cpp_text, "missing DOPRI5 integrator")
     check("min_eig_sym3" in cpp_text, "missing SPD eigenvalue check")
     check("xx - 0.5 * (yy + zz)" in cpp_text, "missing explicit K:S contraction")
     check("unbounded_stretch_WiR>=1" in cpp_text, "missing Rolie-Poly unbounded stretch guard")
-    check("15" in cpp_text and "setprecision(15)" in cpp_text, "missing 15-digit JSON output")
+    check("exact_cap_slope_jump" in cpp_text, "missing exact cap slope jump helper")
+    check("setprecision(15)" in cpp_text, "missing 15-digit JSON output")
+
+    check("string tube(int idx)" in orig_cpp, "original solve.cpp missing tube()")
+    check("stop=small?.1:12/rate;" in orig_cpp, "original solve.cpp missing stop=12/rate")
+    check("dt=min(.01/rate,.015*arm);" in orig_cpp, "original solve.cpp missing Euler dt rule")
+    check("stretch=clamp(stretch+dt*(stretch*c-(stretch-1)/arm),1.,double(arms));" in orig_cpp,
+          "original solve.cpp missing hard stretch clamp")
+    tube_block = orig_cpp.split("string tube(int idx)", 1)[1].split("string cluster(int idx)", 1)[0]
+    check("setprecision" not in tube_block, "original tube() unexpectedly has setprecision")
 
     # 2. Analytic ML98 transient accuracy (shear & extension)
     ml_rows = suite["analytic_ml98_transient"]
@@ -88,7 +154,7 @@ def verify_all(suite, audit, orig, summary, cpp_text):
     check(all(0.90 <= s <= 1.10 for s in slopes), f"Euler slope out of [0.9,1.1]: {slopes}")
     check(ec[-1]["max_rel_yy"] < ec[0]["max_rel_yy"] / 14.0, "Euler error did not halve cleanly")
 
-    # 4. Linear viscoelastic limits (Wi_b = 1e-3)
+    # 4. Linear viscoelastic limits (Wi_b = 1e-3) + finite-rate N2/N1 check
     lin = suite["linear_limits"]
     check(len(lin) == 7, f"expected 7 linear-limit entries, got {len(lin)}")
     for r in lin:
@@ -99,9 +165,12 @@ def verify_all(suite, audit, orig, summary, cpp_text):
         if r["model"] == "xpp":
             expected_n21 = -0.5 * r["alpha"]
             check(abs(r["N2_over_N1"] - expected_n21) < 1e-4,
-                  f"XPP N2/N1 mismatch at alpha={r['alpha']}: {r['N2_over_N1']} vs {expected_n21}")
+                  f"XPP low-rate N2/N1 mismatch at alpha={r['alpha']}: {r['N2_over_N1']} vs {expected_n21}")
         else:
             check(abs(r["N2_over_N1"]) < 1e-12, f"unexpected nonzero N2/N1 for {r['model']}")
+    xpp15_wi30 = next(r for r in suite["flow_curves"]["xpp_a015"] if abs(r["Wi_b"] - 30.0) < 1e-12)
+    check(abs(xpp15_wi30["N2_over_N1"] - (-0.00164329029291898)) < 1e-6,
+          f"unexpected XPP alpha=0.15 Wi_b=30 N2/N1: {xpp15_wi30['N2_over_N1']}")
 
     # 5. Trace-perturbation damping verification (corrected sign check)
     ti = {r["form"]: r for r in suite["trace_instability"]}
@@ -110,14 +179,55 @@ def verify_all(suite, audit, orig, summary, cpp_text):
     check(ti["1.5xx-0.5"]["amp_factor"] < ti["exact_K:S"]["amp_factor"],
           "expected 1.5xx-0.5 to damp trace perturbation more strongly than exact K:S")
 
-    # 6. Hard-cap kink removal at Wi_b=30, q=4, tau_b/tau_s=10
-    sk = suite["startup_kink_Wi30"]
-    check(sk["direct_hard"]["kink_ex"] > 0.5, "direct_hard kink unexpectedly small")
-    check(sk["ml98"]["kink_ex"] > 0.5, "ml98 kink unexpectedly small")
-    check(sk["dpompom"]["kink_ex"] < 0.05, f"dpompom kink too large: {sk['dpompom']['kink_ex']}")
-    check(sk["xpp_a015"]["kink_ex"] < 0.05, f"xpp kink too large: {sk['xpp_a015']['kink_ex']}")
-    kink_ratio = sk["ml98"]["kink_ex"] / sk["dpompom"]["kink_ex"]
-    check(kink_ratio > 50.0, f"kink reduction ratio too small: {kink_ratio}")
+    # 6. Convergent exact hard-cap slope jump & FD grid-refinement diagnostic (Wi_b=30, q=4, tau_b/tau_s=10)
+    cj = suite["cap_slope_jump_Wi30"]
+    for mod in ("direct_hard", "ml98"):
+        row = cj[mod]
+        check(row["hard_cap"] and row["hit_cap"], f"{mod} did not hit cap at Wi_b=30")
+        eps_i, dlam_i, sig_cap_i, jump_i = indep_cap_jump(mod, 30.0, 3.0, 4.0)
+        check(abs(row["eps_cap"] - eps_i) < 1e-5, f"{mod} eps_cap mismatch: {row['eps_cap']} vs {eps_i}")
+        check(abs(row["dlam_deps_left"] - dlam_i) < 1e-5, f"{mod} dlam_deps_left mismatch")
+        check(abs(row["sig_cap"] - sig_cap_i) < 1e-4, f"{mod} sig_cap mismatch")
+        check(abs(row["delta_dsig_deps"] - jump_i) < 1e-3, f"{mod} delta_dsig_deps mismatch")
+        check(abs(row["abs_jump_over_sig_cap"] - (2.0 / 4.0) * row["dlam_deps_left"]) < 1e-10,
+              f"{mod} abs_jump_over_sig_cap formula mismatch")
+        check(abs(row["abs_delta_detaE_deps"] - abs(row["delta_dsig_deps"]) / 30.0) < 1e-10,
+              f"{mod} abs_delta_detaE_deps formula mismatch")
+        check(1.4 < row["abs_jump_over_sig_max"] < 1.6, f"{mod} unexpected jump/sig_max: {row['abs_jump_over_sig_max']}")
+
+    for mod in ("dpompom", "xpp_a015"):
+        row = cj[mod]
+        check(not row["hard_cap"] and not row["hit_cap"], f"{mod} unexpectedly flagged hard_cap")
+        check(row["exact_slope_jump"] == 0 and row["smooth_C_inf"], f"{mod} not marked smooth zero jump")
+        check(not row["exp_clamp_active"] and row["max_exp_arg"] < 10.0,
+              f"{mod} overflow clamp active or large exp_arg: {row['max_exp_arg']}")
+
+    fd = suite["fd_refinement_Wi30"]
+    check([r["n_pts"] for r in fd] == [60, 240, 960, 1920], "unexpected fd_refinement grids")
+    # Smooth models decay as O(1/N) -> ratios ~4, ~4, ~2 when N goes 60->240->960->1920
+    for mod in ("dpompom", "xpp_a015"):
+        r1 = fd[0][mod] / fd[1][mod]
+        r2 = fd[1][mod] / fd[2][mod]
+        r3 = fd[2][mod] / fd[3][mod]
+        check(3.8 < r1 < 4.2 and 3.8 < r2 < 4.2 and 1.9 < r3 < 2.1,
+              f"{mod} FD refinement did not scale as O(1/N): {r1:.3f}, {r2:.3f}, {r3:.3f}")
+    ratios = [r["ratio_dh_over_dpompom"] for r in fd]
+    check(all(ratios[i] < ratios[i + 1] for i in range(len(ratios) - 1)),
+          f"FD ratio failed to diverge monotonically: {ratios}")
+
+    # Cross-check archive_cap_jump_stats against archive_summary.json
+    acj = suite["archive_cap_jump_stats"]
+    for mod in ("direct_hard", "ml98"):
+        check(acj[mod]["n_ext_cap_hits"] == summary["models"][mod]["n_ext_cap_hits"],
+              f"{mod} cap hit count mismatch")
+        check(abs(acj[mod]["median_abs_jump_over_sig_max"] -
+                  summary["models"][mod]["median_abs_cap_jump_over_sig_max"]) < 1e-12,
+              f"{mod} median cap jump summary mismatch")
+        check(0.0 < acj[mod]["max_abs_jump_over_sig_cap"] < 2.0,
+              f"{mod} cap jump/sig_cap exceeded theoretical bound 2")
+    for mod in ("dpompom", "xpp"):
+        check(acj[mod]["exact_slope_jump"] == 0 and summary["models"][mod]["exact_slope_jump"] == 0,
+              f"{mod} missing zero slope jump in summary")
 
     # 7. Milner-McLeish (1997) dynamic-dilution barrier check
     for r in suite["dilution_tau_a_ablation"]:
@@ -197,18 +307,72 @@ def verify_all(suite, audit, orig, summary, cpp_text):
           f"unexpected shear SS counts: {n_sh1}, {n_sh10}, {n_sh100}")
     check(n_ex1 == 8, f"expected 8 ext SS>1% cases, got {n_ex1}")
 
-    # Cross-check archive_summary.json consistency
+    # 11. Direct verification against the 4 bundled verbatim raw data shards
+    check(len(raw_shards) == 4, f"expected 4 raw shards, got {len(raw_shards)}")
+    raw_neg_zz = 0
+    raw_ext_tr = 0
+    raw_neg_detail = {}
+    raw_tr_per_sh = []
+    raw_min_zz = 1.0
+    raw_end_mismatch = 0
+    for sh, sd in enumerate(raw_shards):
+        check(sd["pc"] == 1116 and sd["shard"] == sh and len(sd["replicas"]) == 256,
+              f"raw shard {sh} header/count mismatch")
+        sh_tr = 0
+        for idx, rep in enumerate(sd["replicas"]):
+            expected_seed = 1116 * 1000000000 + sh * 1000000 + idx
+            if rep["seed"] != expected_seed:
+                errors.append(f"raw shard {sh} rep {idx} seed mismatch")
+            b_sh, b_ex = rep["branches"]
+            er = rep_map[(sh, idx)]
+            if any(abs(a - b) > 1e-15 for a, b in zip(b_sh[-1], er["sh_end"])):
+                raw_end_mismatch += 1
+            if any(abs(a - b) > 1e-15 for a, b in zip(b_ex[-1], er["ex_end"])):
+                raw_end_mismatch += 1
+            for row in b_ex:
+                zz = 1.0 - row[3] - row[4]
+                if zz < 0.0:
+                    raw_neg_zz += 1
+                    raw_neg_detail[(sh, idx)] = raw_neg_detail.get((sh, idx), 0) + 1
+                    raw_min_zz = min(raw_min_zz, zz)
+                if abs(row[3] + 2.0 * row[4] - 1.0) > 1e-6:
+                    raw_ext_tr += 1
+                    sh_tr += 1
+        raw_tr_per_sh.append(sh_tr)
+    check(raw_end_mismatch == 0, f"raw shard vs orig_archive_ends mismatches: {raw_end_mismatch}")
+    check(raw_neg_zz == 133, f"raw shard neg_zz count != 133: {raw_neg_zz}")
+    check(raw_neg_detail == {(1, 192): 64, (1, 198): 69},
+          f"unexpected raw neg_zz breakdown: {raw_neg_detail}")
+    check(raw_ext_tr == 7587, f"raw shard ext trace >1e-6 count != 7587: {raw_ext_tr}")
+    check(raw_tr_per_sh == [911, 597, 3126, 2953],
+          f"unexpected per-shard trace counts: {raw_tr_per_sh}")
+
+    # Cross-check archive_summary.json & manifest.json consistency
     check(summary["n_replicas"] == 1024, "summary n_replicas != 1024")
     check(sum(s["shear_ss_err_gt_1pct"] for s in summary["shards"]) == n_sh1, "summary shear SS count mismatch")
     check(sum(s["ext_ss_err_gt_1pct"] for s in summary["shards"]) == n_ex1, "summary ext SS count mismatch")
-    check(sum(s["neg_zz_6dig"] for s in summary["shards"]) == n_neg_zz_6dig, "summary neg_zz mismatch")
-    check(sum(s["ext_tr_gt_1e6_6dig"] for s in summary["shards"]) == n_tr_6dig, "summary trace count mismatch")
+    check(sum(s["neg_zz_6dig"] for s in summary["shards"]) == raw_neg_zz, "summary neg_zz mismatch")
+    check(sum(s["ext_tr_gt_1e6_6dig"] for s in summary["shards"]) == raw_ext_tr, "summary trace count mismatch")
+
+    check(manifest["problem"] == "PC-001116" and len(manifest["files"]) == 10,
+          "manifest metadata/count mismatch")
+    for entry in manifest["files"]:
+        rel = entry["path"]
+        full = os.path.join(SUB, rel)
+        check(os.path.isfile(full), f"manifest missing file: {rel}")
+        check(os.path.getsize(full) == entry["bytes"], f"manifest byte mismatch: {rel}")
+        check(file_sha256(rel) == entry["sha256"], f"manifest sha256 mismatch: {rel}")
 
     return errors, {
         "max_ml98_analytic_err": max_ml_err,
         "euler_slopes": slopes,
         "euler_max_yy_err": ec[0]["max_rel_yy"],
-        "kink_ratio_ml98_over_dpompom": kink_ratio,
+        "dh_cap_jump_over_sig_max": cj["direct_hard"]["abs_jump_over_sig_max"],
+        "ml98_cap_jump_over_sig_max": cj["ml98"]["abs_jump_over_sig_max"],
+        "dh_cap_jump_over_sig_cap": cj["direct_hard"]["abs_jump_over_sig_cap"],
+        "ml98_cap_jump_over_sig_cap": cj["ml98"]["abs_jump_over_sig_cap"],
+        "fd_ratios_dh_dp": ratios,
+        "xpp_a015_Wi30_N2_over_N1": xpp15_wi30["N2_over_N1"],
         "n_sh_ss_gt1": n_sh1,
         "n_sh_ss_gt10": n_sh10,
         "n_sh_ss_gt100": n_sh100,
@@ -216,66 +380,83 @@ def verify_all(suite, audit, orig, summary, cpp_text):
         "worst_sh_ss_rel_err": worst_sh_err,
         "worst_ex_ss_rel_err": worst_ex_err,
         "max_exact_dh_err": max_exact_err,
-        "neg_zz_6dig": n_neg_zz_6dig,
-        "ext_tr_6dig": n_tr_6dig,
+        "neg_zz_6dig": raw_neg_zz,
+        "raw_min_zz": raw_min_zz,
+        "ext_tr_6dig": raw_ext_tr,
+        "n_cap_hits_dh": acj["direct_hard"]["n_ext_cap_hits"],
+        "n_cap_hits_ml98": acj["ml98"]["n_ext_cap_hits"],
     }
 
 
-def run_tamper_tests(suite, audit, orig, summary, cpp_text):
+def run_tamper_tests(suite, audit, orig, summary, cpp_text, orig_cpp, raw_shards, manifest):
     tests = []
 
     def mutate(name, fn):
-        s2, a2, o2, sm2, c2 = (
+        s2, a2, o2, sm2, c2, oc2, rs2, mf2 = (
             copy.deepcopy(suite),
             copy.deepcopy(audit),
             copy.deepcopy(orig),
             copy.deepcopy(summary),
             cpp_text,
+            orig_cpp,
+            raw_shards,
+            copy.deepcopy(manifest),
         )
-        s2, a2, o2, sm2, c2 = fn(s2, a2, o2, sm2, c2)
-        errs, _ = verify_all(s2, a2, o2, sm2, c2)
+        s2, a2, o2, sm2, c2, oc2, rs2, mf2 = fn(s2, a2, o2, sm2, c2, oc2, rs2, mf2)
+        errs, _ = verify_all(s2, a2, o2, sm2, c2, oc2, rs2, mf2)
         ok = len(errs) > 0
         tests.append((name, ok, errs[0] if errs else "MISSED"))
 
-    def t1(s, a, o, sm, c):
+    def t1(s, a, o, sm, c, oc, rs, mf):
         s["analytic_ml98_transient"][0]["max_abs_S_err"] = 1e-6
-        return s, a, o, sm, c
+        return s, a, o, sm, c, oc, rs, mf
 
-    def t2(s, a, o, sm, c):
+    def t2(s, a, o, sm, c, oc, rs, mf):
         s["euler_convergence_sh1_r198"][2]["max_rel_yy"] = 0.01
-        return s, a, o, sm, c
+        return s, a, o, sm, c, oc, rs, mf
 
-    def t3(s, a, o, sm, c):
+    def t3(s, a, o, sm, c, oc, rs, mf):
         s["linear_limits"][4]["N2_over_N1"] = 0.0
-        return s, a, o, sm, c
+        return s, a, o, sm, c, oc, rs, mf
 
-    def t4(s, a, o, sm, c):
-        s["startup_kink_Wi30"]["dpompom"]["kink_ex"] = 0.90
-        return s, a, o, sm, c
+    def t4(s, a, o, sm, c, oc, rs, mf):
+        s["cap_slope_jump_Wi30"]["direct_hard"]["delta_dsig_deps"] = -10.0
+        return s, a, o, sm, c, oc, rs, mf
 
-    def t5(s, a, o, sm, c):
+    def t5(s, a, o, sm, c, oc, rs, mf):
+        s["fd_refinement_Wi30"][2]["dpompom"] = 0.0105
+        return s, a, o, sm, c, oc, rs, mf
+
+    def t6(s, a, o, sm, c, oc, rs, mf):
         s["multimode_xpp"]["curve"][3]["sig_sh"] = 0.99
-        return s, a, o, sm, c
+        return s, a, o, sm, c, oc, rs, mf
 
-    def t6(s, a, o, sm, c):
+    def t7(s, a, o, sm, c, oc, rs, mf):
         a["cases"][0]["models"]["xpp"][1]["min_eig_S"] = -1e-4
-        return s, a, o, sm, c
+        return s, a, o, sm, c, oc, rs, mf
 
-    def t7(s, a, o, sm, c):
-        sm["shards"][1]["neg_zz_6dig"] = 0
-        return s, a, o, sm, c
+    def t8(s, a, o, sm, c, oc, rs, mf):
+        rs2 = copy.deepcopy(rs)
+        rs2[1]["replicas"][192]["branches"][1][57][3] = 0.999999
+        return s, a, o, sm, c, oc, rs2, mf
 
-    def t8(s, a, o, sm, c):
-        return s, a, o, sm, c.replace("integrate_dopri5_6", "euler_only")
+    def t9(s, a, o, sm, c, oc, rs, mf):
+        return s, a, o, sm, c.replace("integrate_dopri5_6", "euler_only"), oc, rs, mf
+
+    def t10(s, a, o, sm, c, oc, rs, mf):
+        mf["files"][0]["sha256"] = "0" * 64
+        return s, a, o, sm, c, oc, rs, mf
 
     mutate("tamper_ml98_analytic_error", t1)
     mutate("tamper_euler_convergence_slope", t2)
     mutate("tamper_xpp_n2_over_n1_sign", t3)
-    mutate("tamper_dpompom_kink_metric", t4)
-    mutate("tamper_multimode_nonmonotonic", t5)
-    mutate("tamper_spd_eigenvalue_violation", t6)
-    mutate("tamper_summary_neg_zz_count", t7)
-    mutate("tamper_cpp_integrator_symbol", t8)
+    mutate("tamper_exact_cap_slope_jump", t4)
+    mutate("tamper_fd_refinement_scaling", t5)
+    mutate("tamper_multimode_nonmonotonic", t6)
+    mutate("tamper_spd_eigenvalue_violation", t7)
+    mutate("tamper_raw_shard_neg_zz_point", t8)
+    mutate("tamper_cpp_integrator_symbol", t9)
+    mutate("tamper_manifest_sha256", t10)
 
     all_caught = True
     for name, caught, msg in tests:
@@ -287,54 +468,51 @@ def run_tamper_tests(suite, audit, orig, summary, cpp_text):
     return 0 if all_caught else 1
 
 
-def file_sha256(name):
-    h = hashlib.sha256()
-    with open(os.path.join(SUB, name), "rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def main():
     suite = load_json("suite_results.json")
     audit = load_json("archive_audit.json.gz")
     orig = load_json("orig_archive_ends.json.gz")
     summary = load_json("archive_summary.json")
+    manifest = load_json("manifest.json")
     with gzip.open(os.path.join(SUB, "solve_fixed.cpp.gz"), "rt", encoding="utf-8") as f:
         cpp_text = f.read()
+    with open(os.path.join(SUB, "original/solve.cpp"), "r", encoding="utf-8") as f:
+        orig_cpp = f.read()
+    raw_shards = [load_json(f"original/results_{i}.json.gz") for i in range(4)]
 
     if "--tamper-test" in sys.argv:
-        return run_tamper_tests(suite, audit, orig, summary, cpp_text)
+        return run_tamper_tests(suite, audit, orig, summary, cpp_text, orig_cpp, raw_shards, manifest)
 
-    errs, metrics = verify_all(suite, audit, orig, summary, cpp_text)
+    errs, metrics = verify_all(suite, audit, orig, summary, cpp_text, orig_cpp, raw_shards, manifest)
     print("PC-001116 VERIFICATION REPORT")
     print("SHA256:")
-    for fn in (
-        "archive_audit.json.gz",
-        "archive_summary.json",
-        "orig_archive_ends.json.gz",
-        "solve_fixed.cpp.gz",
-        "suite_results.json",
-    ):
-        print(f"  {fn}: {file_sha256(fn)}")
+    for entry in manifest["files"]:
+        rel = entry["path"]
+        print(f"  {rel}: {file_sha256(rel)}")
     print("METRICS:")
     print(f"  ml98_analytic_max_abs_S_err: {metrics['max_ml98_analytic_err']:.3e}")
     print(f"  euler_sh1_r198_max_yy_rel_err: {metrics['euler_max_yy_err']:.6f}")
     print("  euler_convergence_slopes: " + ", ".join(f"{s:.4f}" for s in metrics["euler_slopes"]))
-    print(f"  kink_ratio_ml98_over_dpompom_Wi30: {metrics['kink_ratio_ml98_over_dpompom']:.2f}")
+    print(f"  exact_cap_jump_Wi30_direct_hard_over_sig_max: {metrics['dh_cap_jump_over_sig_max']:.6f}")
+    print(f"  exact_cap_jump_Wi30_ml98_over_sig_max: {metrics['ml98_cap_jump_over_sig_max']:.6f}")
+    print(f"  exact_cap_jump_Wi30_direct_hard_over_sig_cap: {metrics['dh_cap_jump_over_sig_cap']:.6f}")
+    print(f"  exact_cap_jump_Wi30_ml98_over_sig_cap: {metrics['ml98_cap_jump_over_sig_cap']:.6f}")
+    print("  fd_ratio_dh_over_dpompom_N60_240_960_1920: " + ", ".join(f"{x:.2f}" for x in metrics["fd_ratios_dh_dp"]))
+    print(f"  xpp_a015_Wi30_N2_over_N1: {metrics['xpp_a015_Wi30_N2_over_N1']:.6f}")
+    print(f"  archive_ext_cap_hits_dh_ml98: {metrics['n_cap_hits_dh']}/{metrics['n_cap_hits_ml98']} of 1024")
     print(f"  archive_shear_ss_gt_1pct_10pct_100pct: {metrics['n_sh_ss_gt1']}/{metrics['n_sh_ss_gt10']}/{metrics['n_sh_ss_gt100']} of 1024")
     print(f"  archive_ext_ss_gt_1pct: {metrics['n_ex_ss_gt1']} of 1024")
     print(f"  archive_worst_shear_ss_rel_err: {metrics['worst_sh_ss_rel_err']:.6f}")
     print(f"  archive_worst_ext_ss_rel_err: {metrics['worst_ex_ss_rel_err']:.6f}")
     print(f"  rk45_vs_exact_direct_hard_max_rel_err: {metrics['max_exact_dh_err']:.3e}")
-    print(f"  archive_6dig_neg_zz_points: {metrics['neg_zz_6dig']}")
-    print(f"  archive_6dig_ext_trace_gt_1e6_points: {metrics['ext_tr_6dig']}")
+    print(f"  raw_archive_6dig_ext_1mxxmy_lt0_points: {metrics['neg_zz_6dig']} (min {metrics['raw_min_zz']:.6e})")
+    print(f"  raw_archive_6dig_ext_trace_gt_1e6_points: {metrics['ext_tr_6dig']}")
     if errs:
         for e in errs:
             print(f"ERROR: {e}")
         print("VERDICT: FAIL")
         return 1
-    print("VERDICT: PASS (10/10 check groups)")
+    print("VERDICT: PASS (11/11 check groups)")
     return 0
 
 

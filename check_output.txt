@@ -1,20 +1,31 @@
 PC-001116 VERIFICATION REPORT
 SHA256:
   archive_audit.json.gz: db83baa047ddf4ac0b852e0ed0027da0bc6f7788ac0a3e2c791deafaa5717a85
-  archive_summary.json: 24842642380a37cd9ebd13ba9bf2b683a92701f35f1d4f8659c6483f68fe7ec1
+  archive_summary.json: 684813cc2a724b721888fcff12def5042dc220d68df802c075820f334ae38e91
   orig_archive_ends.json.gz: 4d199a3b5c757f17066470a3fd03b95185d3b610d8354a922a636279c194f787
-  solve_fixed.cpp.gz: 28104933049eb4a0daca4006c3190cd8c3975826afe1675883dca5e7d730df06
-  suite_results.json: 2fed8e1ba76b542ba5d6a6400e44fe22aedb3f6914f89da7e215ca1d198d65f9
+  original/results_0.json.gz: 79267dffd0634a9c74b1cbe030f8d4552ea32ab816c6e0808613953a000aec84
+  original/results_1.json.gz: ec970d3187b60b6042d5c345b9295c2a8837dc412dd2dd94f588f454217eff44
+  original/results_2.json.gz: 599c36370b5077c3334567c357e8d5dbf3826881f6d782d3b25f6771834cf2d1
+  original/results_3.json.gz: 4b69889043d12da8cad87fb42a840612bcec6da9c32835d56d3368d301523524
+  original/solve.cpp: 36eb8dcf4cf598f24c8f5defed036150d2ce524ed77fac2f024b1d25c5f6954f
+  solve_fixed.cpp.gz: 97b37a322e8b77d0f8f8f0630094ca1910b1eb5829e0846541eb025b5de429de
+  suite_results.json: 3da7478e4d4d079b241dcab5c0d8c8e9deb5f3b00089d3e96e9a2d407fae7d4a
 METRICS:
   ml98_analytic_max_abs_S_err: 1.223e-12
   euler_sh1_r198_max_yy_rel_err: 0.149511
   euler_convergence_slopes: 0.9509, 0.9755, 0.9878, 0.9939
-  kink_ratio_ml98_over_dpompom_Wi30: 123.12
+  exact_cap_jump_Wi30_direct_hard_over_sig_max: 1.465319
+  exact_cap_jump_Wi30_ml98_over_sig_max: 1.483415
+  exact_cap_jump_Wi30_direct_hard_over_sig_cap: 1.470668
+  exact_cap_jump_Wi30_ml98_over_sig_cap: 1.490497
+  fd_ratio_dh_over_dpompom_N60_240_960_1920: 16.91, 87.38, 300.01, 1017.30
+  xpp_a015_Wi30_N2_over_N1: -0.001643
+  archive_ext_cap_hits_dh_ml98: 472/474 of 1024
   archive_shear_ss_gt_1pct_10pct_100pct: 555/465/272 of 1024
   archive_ext_ss_gt_1pct: 8 of 1024
   archive_worst_shear_ss_rel_err: 105.953393
   archive_worst_ext_ss_rel_err: 0.159232
   rk45_vs_exact_direct_hard_max_rel_err: 1.854e-05
-  archive_6dig_neg_zz_points: 133
-  archive_6dig_ext_trace_gt_1e6_points: 7587
-VERDICT: PASS (10/10 check groups)
+  raw_archive_6dig_ext_1mxxmy_lt0_points: 133 (min -2.431490e-07)
+  raw_archive_6dig_ext_trace_gt_1e6_points: 7587
+VERDICT: PASS (11/11 check groups)

@@ -1,0 +1,66 @@
+{
+  "problem": "PC-001116",
+  "revision": "revision-1",
+  "files": [
+    {
+      "path": "archive_audit.json.gz",
+      "bytes": 822750,
+      "sha256": "db83baa047ddf4ac0b852e0ed0027da0bc6f7788ac0a3e2c791deafaa5717a85",
+      "description": "Full 1,024-case x 2-branch x 4-model Dormand-Prince RK45 audit table."
+    },
+    {
+      "path": "archive_summary.json",
+      "bytes": 2905,
+      "sha256": "684813cc2a724b721888fcff12def5042dc220d68df802c075820f334ae38e91",
+      "description": "Per-shard and per-model summary statistics (using exact cap slope jumps, not grid-dependent FD kink ratios)."
+    },
+    {
+      "path": "orig_archive_ends.json.gz",
+      "bytes": 46302,
+      "sha256": "4d199a3b5c757f17066470a3fd03b95185d3b610d8354a922a636279c194f787",
+      "description": "Compact end-of-branch snapshot extracted from original/results_{0..3}.json.gz."
+    },
+    {
+      "path": "original/results_0.json.gz",
+      "bytes": 776760,
+      "sha256": "79267dffd0634a9c74b1cbe030f8d4552ea32ab816c6e0808613953a000aec84",
+      "description": "Verbatim raw archived shard 0 (256 replicas, dilution=1, hop=0.025, gzip -n -9)."
+    },
+    {
+      "path": "original/results_1.json.gz",
+      "bytes": 796098,
+      "sha256": "ec970d3187b60b6042d5c345b9295c2a8837dc412dd2dd94f588f454217eff44",
+      "description": "Verbatim raw archived shard 1 (256 replicas, dilution=4/3, hop=0.025, gzip -n -9)."
+    },
+    {
+      "path": "original/results_2.json.gz",
+      "bytes": 639648,
+      "sha256": "599c36370b5077c3334567c357e8d5dbf3826881f6d782d3b25f6771834cf2d1",
+      "description": "Verbatim raw archived shard 2 (256 replicas, dilution=1, hop=1, gzip -n -9)."
+    },
+    {
+      "path": "original/results_3.json.gz",
+      "bytes": 669437,
+      "sha256": "4b69889043d12da8cad87fb42a840612bcec6da9c32835d56d3368d301523524",
+      "description": "Verbatim raw archived shard 3 (256 replicas, dilution=4/3, hop=1, gzip -n -9)."
+    },
+    {
+      "path": "original/solve.cpp",
+      "bytes": 7012,
+      "sha256": "36eb8dcf4cf598f24c8f5defed036150d2ce524ed77fac2f024b1d25c5f6954f",
+      "description": "Verbatim original multi-problem driver containing PC-1116 tube() at lines 68-91."
+    },
+    {
+      "path": "solve_fixed.cpp.gz",
+      "bytes": 13946,
+      "sha256": "97b37a322e8b77d0f8f8f0630094ca1910b1eb5829e0846541eb025b5de429de",
+      "description": "Repaired C++17 DOPRI5 Pom-Pom / ML98 / D-Pom-Pom / XPP / Rolie-Poly solver with exact cap slope-jump diagnostic."
+    },
+    {
+      "path": "suite_results.json",
+      "bytes": 38216,
+      "sha256": "3da7478e4d4d079b241dcab5c0d8c8e9deb5f3b00089d3e96e9a2d407fae7d4a",
+      "description": "Analytic transient, Euler convergence, linear limits, trace test, flow curves, exact cap slope jump, FD refinement, dilution ablation, and 6-mode XPP outputs."
+    }
+  ]
+}
